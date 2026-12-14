@@ -1,0 +1,25 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: kanji-srs-backend
+    restart: unless-stopped
+    environment:
+      - DATABASE_PATH=/app/data/kanji_srs.db
+    volumes:
+      - kanji_srs_data:/app/data
+    expose:
+      - "8000"
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: kanji-srs-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  kanji_srs_data:

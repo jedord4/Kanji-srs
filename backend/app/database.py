@@ -1,0 +1,163 @@
+"""SQLite persistence layer, schema initialization, and initial deck seeding."""
+
+import os
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "kanji_srs.db"
+MASTERED_INTERVAL_DAYS = 21
+
+SEED_CARDS: tuple[tuple[str, str, str, str, str, str], ...] = (
+    (
+        "変革",
+        "へんかく (henkaku)",
+        "transformation; reform; revolution",
+        "تحوّل جذري؛ إصلاح؛ تغيير شامل",
+        "生成AIはソフトウェア開発の現場に大きな変革をもたらした。",
+        "N1",
+    ),
+    (
+        "挑戦",
+        "ちょうせん (chousen)",
+        "challenge; endeavor",
+        "تحدٍّ؛ خوض تجربة جديدة",
+        "新しいプログラミング言語の習得に挑戦する。",
+        "N3",
+    ),
+    (
+        "開発",
+        "かいはつ (kaihatsu)",
+        "development (software, product, R&D)",
+        "تطوير (برمجيات، منتجات، بحث وتطوير)",
+        "分散システムのバックエンド開発を担当しています。",
+        "N3",
+    ),
+    (
+        "検証",
+        "けんしょう (kenshou)",
+        "verification; validation; testing",
+        "تحقّق؛ فحص؛ اختبار",
+        "本番環境へデプロイする前に、自動テストで動作を検証する。",
+        "N2",
+    ),
+    (
+        "継続",
+        "けいぞく (keizoku)",
+        "continuation; persistence",
+        "استمرارية؛ مواظبة",
+        "毎日少しずつ漢字を復習する継続力が大切だ。",
+        "N3",
+    ),
+    (
+        "改善",
+        "かいぜん (kaizen)",
+        "improvement; optimization",
+        "تحسين؛ تطوير مستمر",
+        "クエリの実行計画を見直し、レスポンス速度を改善した。",
+        "N3",
+    ),
+    (
+        "設計",
+        "せっけい (sekkei)",
+        "design; architecture",
+        "تصميم؛ هندسة معمارية",
+        "拡張性の高いAPI設計を心がけている。",
+        "N2",
+    ),
+    (
+        "習慣",
+        "しゅうかん (shuukan)",
+        "habit; daily routine",
+        "عادة؛ روتين يومي",
+        "朝のコーヒーを飲みながら単語を復習するのが習慣になった。",
+        "N4",
+    ),
+)
+
+
+def format_utc(dt: datetime) -> str:
+    """Format a datetime as a sortable ISO-8601 UTC string (YYYY-MM-DDTHH:MM:SSZ)."""
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def utc_now_str() -> str:
+    """Return the current UTC timestamp formatted for SQLite storage and queries."""
+    return format_utc(datetime.now(timezone.utc))
+
+
+def get_db_path() -> Path:
+    """Resolve the SQLite file path from DATABASE_PATH or the default location."""
+    return Path(os.getenv("DATABASE_PATH", str(DEFAULT_DB_PATH)))
+
+
+@contextmanager
+def get_connection() -> Iterator[sqlite3.Connection]:
+    """Yield a parameterized SQLite connection with Row factory and auto-commit."""
+    db_path = get_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    """Create the cards table if missing, migrate columns, and seed initial cards."""
+    now_str = utc_now_str()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS cards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kanji TEXT NOT NULL,
+                reading TEXT NOT NULL,
+                meaning TEXT NOT NULL DEFAULT '',
+                meaning_ar TEXT NOT NULL DEFAULT '',
+                context_sentence TEXT NOT NULL DEFAULT '',
+                jlpt_level TEXT NOT NULL DEFAULT 'N3',
+                repetitions INTEGER NOT NULL DEFAULT 0,
+                interval_days INTEGER NOT NULL DEFAULT 0,
+                ease_factor REAL NOT NULL DEFAULT 2.5,
+                next_review_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(cards)").fetchall()
+        }
+        if "meaning_ar" not in columns:
+            conn.execute("ALTER TABLE cards ADD COLUMN meaning_ar TEXT NOT NULL DEFAULT ''")
+
+        row = conn.execute("SELECT COUNT(*) AS count FROM cards").fetchone()
+        if row is not None and row["count"] == 0:
+            conn.executemany(
+                """
+                INSERT INTO cards (
+                    kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
+                    repetitions, interval_days, ease_factor, next_review_at, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 0, 0, 2.5, ?, ?)
+                """,
+                [
+                    (kanji, reading, meaning, meaning_ar, sentence, jlpt, now_str, now_str)
+                    for kanji, reading, meaning, meaning_ar, sentence, jlpt in SEED_CARDS
+                ],
+            )
+        else:
+            # Backfill Arabic meanings for pre-existing seeded cards if blank
+            conn.executemany(
+                "UPDATE cards SET meaning_ar = ? WHERE kanji = ? AND meaning_ar = ''",
+                [(meaning_ar, kanji) for kanji, _, _, meaning_ar, _, _ in SEED_CARDS],
+            )
