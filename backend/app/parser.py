@@ -1,3 +1,4 @@
+from pathlib import Path
 """Pure-Python Japanese subtitle/lyrics extractor and offline JMdict + batch Arabic lookup."""
 
 import re
@@ -50,15 +51,24 @@ def _get_tokenizer() -> Tokenizer:
 @lru_cache(maxsize=1)
 def _get_jamdict() -> Jamdict:
     """Lazily initialize and cache the embedded offline JMdict database."""
-    jmd = Jamdict()
     try:
-        if not jmd.jmd:
-            import jamdict_data
-            jamdict_data.setup()
-            jmd = Jamdict()
+        import jamdict_data
+        data_dir = Path(jamdict_data.__file__).resolve().parent
+        db_file = data_dir / "jamdict.db"
+        xz_file = data_dir / "jamdict.db.xz"
+        if not db_file.exists() and xz_file.exists():
+            import lzma, shutil
+            target_dir = Path.home() / ".jamdict" / "data"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            db_file = target_dir / "jamdict.db"
+            if not db_file.exists():
+                with lzma.open(xz_file, "rb") as src, open(db_file, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        if db_file.exists():
+            return Jamdict(db_file=str(db_file))
     except Exception:
         pass
-    return jmd
+    return Jamdict()
 
 
 def katakana_to_hiragana(text: str) -> str:
