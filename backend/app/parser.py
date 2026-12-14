@@ -50,7 +50,15 @@ def _get_tokenizer() -> Tokenizer:
 @lru_cache(maxsize=1)
 def _get_jamdict() -> Jamdict:
     """Lazily initialize and cache the embedded offline JMdict database."""
-    return Jamdict()
+    jmd = Jamdict()
+    try:
+        if not jmd.jmd:
+            import jamdict_data
+            jamdict_data.setup()
+            jmd = Jamdict()
+    except Exception:
+        pass
+    return jmd
 
 
 def katakana_to_hiragana(text: str) -> str:
