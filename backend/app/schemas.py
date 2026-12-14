@@ -29,6 +29,7 @@ class CardBase(BaseModel):
         description="Example Japanese sentence from immersion",
     )
     jlpt_level: JLPTLevel = Field(default="N3", description="JLPT tier (N5-N1) or Custom")
+    deck_id: int | None = Field(default=None, description="Optional deck ID (defaults to General Immersion)")
 
     @field_validator("kanji", "reading")
     @classmethod
@@ -84,6 +85,7 @@ class CardResponse(CardBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    deck_id: int
     repetitions: int
     interval_days: int
     ease_factor: float
@@ -98,3 +100,22 @@ class StatsResponse(BaseModel):
     due_today: int
     mastered: int
     by_jlpt: dict[str, int]
+
+
+class DeckResponse(BaseModel):
+    """Summary of a study deck including mastery comprehension percentage."""
+
+    id: int
+    name: str
+    source_type: str
+    created_at: str
+    total_cards: int
+    due_cards: int
+    comprehension_percent: float
+
+
+class DeckImportResponse(BaseModel):
+    """Response returned after importing subtitles or lyrics into a new deck."""
+
+    deck: DeckResponse
+    imported_count: int

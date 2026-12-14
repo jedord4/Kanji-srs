@@ -1,15 +1,24 @@
-import type { Card, CardCreatePayload, JLPTLevel, SRSGrade, Stats } from "./types";
+import type {
+  Card,
+  CardCreatePayload,
+  Deck,
+  DeckImportResponse,
+  JLPTLevel,
+  SRSGrade,
+  Stats,
+} from "./types";
 
 const RAW_API_URL = import.meta.env.VITE_API_URL ?? "/api";
 const API_BASE = RAW_API_URL.replace(/\/+$/, "");
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(init?.headers ?? {}),
     },
-    ...init,
   });
 
   if (!response.ok) {
@@ -32,13 +41,44 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function fetchCards(jlpt?: JLPTLevel | "ALL"): Promise<Card[]> {
-  const query = jlpt && jlpt !== "ALL" ? `?jlpt=${encodeURIComponent(jlpt)}` : "";
-  return request<Card[]>(`/cards${query}`);
+export function fetchDecks(): Promise<Deck[]> {
+  return request<Deck[]>("/decks");
 }
 
-export function fetchDueCards(): Promise<Card[]> {
-  return request<Card[]>("/cards/due");
+export function importDeck(params: {
+  name: string;
+  text?: string;
+  file?: File | null;
+}): Promise<DeckImportResponse> {
+  const formData = new FormData();
+  formData.append("name", params.name);
+  if (params.text) {
+    formData.append("text", params.text);
+  }
+  if (params.file) {
+    formData.append("file", params.file);
+  }
+  return request<DeckImportResponse>("/decks/import", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export function fetchCards(jlpt?: JLPTLevel | "ALL", deckId?: number | null): Promise<Card[]> {
+  const params = new URLSearchParams();
+  if (jlpt && jlpt !== "ALL") {
+    params.set("jlpt", jlpt);
+  }
+  if (deckId != null) {
+    params.set("deck_id", String(deckId));
+  }
+  const query = params.toString();
+  return request<Card[]>(`/cards${query ? `?${query}` : ""}`);
+}
+
+export function fetchDueCards(deckId?: number | null): Promise<Card[]> {
+  const query = deckId != null ? `?deck_id=${encodeURIComponent(String(deckId))}` : "";
+  return request<Card[]>(`/cards/due${query}`);
 }
 
 export function createCard(payload: CardCreatePayload): Promise<Card> {
@@ -61,6 +101,7 @@ export function deleteCard(cardId: number): Promise<void> {
   });
 }
 
-export function fetchStats(): Promise<Stats> {
-  return request<Stats>("/stats");
+export function fetchStats(deckId?: number | null): Promise<Stats> {
+  const query = deckId != null ? `?deck_id=${encodeURIComponent(String(deckId))}` : "";
+  return request<Stats>(`/stats${query}`);
 }

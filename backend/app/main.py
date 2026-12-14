@@ -3,13 +3,32 @@
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Response, status
+from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.database import MASTERED_INTERVAL_DAYS, format_utc, get_connection, init_db, utc_now_str
-from app.schemas import CardCreate, CardResponse, JLPTLevel, ReviewRequest, StatsResponse
-from app.srs import calculate_next_review
+from app.database import (
+    MASTERED_INTERVAL_DAYS,
+    format_utc,
+    get_connection,
+    get_or_create_default_deck_id,
+    init_db,
+    utc_now_str,
+)
+from app.parser import extract_vocabulary
+from app.schemas import (
+    CardCreate,
+    CardResponse,
+    DeckImportResponse,
+    DeckResponse,
+    JLPTLevel,
+    ReviewRequest,
+    StatsResponse,
+)
+from app.srs import calculate_next_review, card_mastery_score
+
+ALLOWED_EXTENSIONS = {".srt", ".ass", ".txt"}
 
 
 @asynccontextmanager
@@ -22,7 +41,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="kanji-srs API",
     description="Japanese Kanji & Vocabulary Spaced Repetition (SM-2) backend",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -41,40 +60,181 @@ app.add_middleware(
 )
 
 
+def _build_deck_summary(conn, deck_row, now_str: str) -> DeckResponse:
+    """Compute total_cards, due_cards, and 0-100 comprehension_percent for a deck."""
+    cards = conn.execute(
+        "SELECT repetitions, interval_days, next_review_at FROM cards WHERE deck_id = ?",
+        (deck_row["id"],),
+    ).fetchall()
+    total_cards = len(cards)
+    due_cards = sum(1 for card in cards if card["next_review_at"] <= now_str)
+    if total_cards == 0:
+        comprehension = 0.0
+    else:
+        total_mastery = sum(
+            card_mastery_score(card["repetitions"], card["interval_days"]) for card in cards
+        )
+        comprehension = round(total_mastery / total_cards, 1)
+
+    return DeckResponse(
+        id=deck_row["id"],
+        name=deck_row["name"],
+        source_type=deck_row["source_type"],
+        created_at=deck_row["created_at"],
+        total_cards=total_cards,
+        due_cards=due_cards,
+        comprehension_percent=comprehension,
+    )
+
+
 @app.get("/health", tags=["Health"])
 def health_check() -> dict[str, str]:
     """Liveness probe for Docker, Nginx, and CI health checks."""
     return {"status": "ok"}
 
 
+@app.get("/api/decks", response_model=list[DeckResponse], tags=["Decks"])
+def list_decks() -> list[DeckResponse]:
+    """Return all decks with card counts and 0-100% SRS comprehension progress."""
+    now_str = utc_now_str()
+    with get_connection() as conn:
+        deck_rows = conn.execute("SELECT * FROM decks ORDER BY id ASC").fetchall()
+        return [_build_deck_summary(conn, row, now_str) for row in deck_rows]
+
+
+@app.post(
+    "/api/decks/import",
+    response_model=DeckImportResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Decks"],
+)
+async def import_deck(
+    name: str = Form(..., description="Name for the new deck"),
+    text: str = Form(default="", description="Pasted Japanese lyrics or subtitle lines"),
+    file: UploadFile | None = File(default=None, description="Optional .srt, .ass, or .txt file"),
+) -> DeckImportResponse:
+    """Extract unique Japanese vocabulary from uploaded subtitles/lyrics into a new deck."""
+    deck_name = name.strip()
+    if not deck_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Deck name cannot be empty.",
+        )
+
+    source_type = "lyrics"
+    raw_content = text.strip()
+
+    if file is not None and file.filename:
+        ext = Path(file.filename).suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Unsupported file type. Upload a .srt, .ass, or .txt file.",
+            )
+        source_type = ext.lstrip(".")
+        raw_bytes = await file.read()
+        try:
+            raw_content = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raw_content = raw_bytes.decode("utf-8", errors="replace")
+
+    if not raw_content.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Provide either a subtitle/lyrics file or pasted Japanese text.",
+        )
+
+    extracted = extract_vocabulary(raw_content, source_type=source_type)
+    if not extracted:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No Japanese vocabulary words could be extracted from the provided input.",
+        )
+
+    now_str = utc_now_str()
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO decks (name, source_type, created_at) VALUES (?, ?, ?)",
+            (deck_name, source_type, now_str),
+        )
+        deck_id = int(cursor.lastrowid)
+
+        conn.executemany(
+            """
+            INSERT INTO cards (
+                deck_id, kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
+                repetitions, interval_days, ease_factor, next_review_at, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 'Custom', 0, 0, 2.5, ?, ?)
+            """,
+            [
+                (
+                    deck_id,
+                    word.kanji,
+                    word.reading,
+                    word.meaning,
+                    word.meaning_ar,
+                    word.context_sentence,
+                    now_str,
+                    now_str,
+                )
+                for word in extracted
+            ],
+        )
+
+        deck_row = conn.execute("SELECT * FROM decks WHERE id = ?", (deck_id,)).fetchone()
+        summary = _build_deck_summary(conn, deck_row, now_str)
+
+    return DeckImportResponse(deck=summary, imported_count=len(extracted))
+
+
 @app.get("/api/cards", response_model=list[CardResponse], tags=["Cards"])
 def list_cards(
     jlpt: JLPTLevel | None = Query(default=None, description="Optional JLPT level filter"),
+    deck_id: int | None = Query(default=None, description="Optional deck ID filter"),
 ) -> list[CardResponse]:
-    """Return all vocabulary cards, optionally filtered by JLPT level."""
+    """Return vocabulary cards, optionally filtered by JLPT level and/or deck_id."""
+    clauses: list[str] = []
+    params: list[object] = []
+
+    if jlpt is not None:
+        clauses.append("jlpt_level = ?")
+        params.append(jlpt)
+    if deck_id is not None:
+        clauses.append("deck_id = ?")
+        params.append(deck_id)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with get_connection() as conn:
-        if jlpt is not None:
-            rows = conn.execute(
-                "SELECT * FROM cards WHERE jlpt_level = ? ORDER BY id DESC",
-                (jlpt,),
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM cards ORDER BY id DESC").fetchall()
+        rows = conn.execute(
+            f"SELECT * FROM cards {where_sql} ORDER BY id DESC",
+            params,
+        ).fetchall()
     return [CardResponse(**dict(row)) for row in rows]
 
 
 @app.get("/api/cards/due", response_model=list[CardResponse], tags=["Cards"])
-def list_due_cards() -> list[CardResponse]:
-    """Return all cards whose next_review_at timestamp is due at or before current UTC time."""
+def list_due_cards(
+    deck_id: int | None = Query(default=None, description="Optional deck ID filter"),
+) -> list[CardResponse]:
+    """Return due cards (next_review_at <= current UTC time), optionally filtered by deck."""
     now_str = utc_now_str()
+    clauses = ["next_review_at <= ?"]
+    params: list[object] = [now_str]
+
+    if deck_id is not None:
+        clauses.append("deck_id = ?")
+        params.append(deck_id)
+
+    where_sql = " AND ".join(clauses)
     with get_connection() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT * FROM cards
-            WHERE next_review_at <= ?
+            WHERE {where_sql}
             ORDER BY next_review_at ASC, id ASC
             """,
-            (now_str,),
+            params,
         ).fetchall()
     return [CardResponse(**dict(row)) for row in rows]
 
@@ -89,15 +249,30 @@ def create_card(payload: CardCreate) -> CardResponse:
     """Create a new vocabulary card scheduled for immediate review."""
     now_str = utc_now_str()
     with get_connection() as conn:
+        if payload.deck_id is None:
+            target_deck_id = get_or_create_default_deck_id(conn, now_str)
+        else:
+            deck_exists = conn.execute(
+                "SELECT id FROM decks WHERE id = ?",
+                (payload.deck_id,),
+            ).fetchone()
+            if deck_exists is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Deck {payload.deck_id} not found.",
+                )
+            target_deck_id = payload.deck_id
+
         cursor = conn.execute(
             """
             INSERT INTO cards (
-                kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
+                deck_id, kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
                 repetitions, interval_days, ease_factor, next_review_at, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, 0, 0, 2.5, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 2.5, ?, ?)
             """,
             (
+                target_deck_id,
                 payload.kanji,
                 payload.reading,
                 payload.meaning,
@@ -176,22 +351,29 @@ def delete_card(card_id: int) -> Response:
 
 
 @app.get("/api/stats", response_model=StatsResponse, tags=["Stats"])
-def get_stats() -> StatsResponse:
+def get_stats(
+    deck_id: int | None = Query(default=None, description="Optional deck ID filter"),
+) -> StatsResponse:
     """Return total cards, currently due count, mastered count, and JLPT breakdown."""
     now_str = utc_now_str()
+    where_sql = "WHERE deck_id = ?" if deck_id is not None else ""
+    deck_params: tuple[object, ...] = (deck_id,) if deck_id is not None else ()
+
     with get_connection() as conn:
         summary = conn.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) AS total_cards,
                 SUM(CASE WHEN next_review_at <= ? THEN 1 ELSE 0 END) AS due_today,
                 SUM(CASE WHEN interval_days >= ? THEN 1 ELSE 0 END) AS mastered
             FROM cards
+            {where_sql}
             """,
-            (now_str, MASTERED_INTERVAL_DAYS),
+            (now_str, MASTERED_INTERVAL_DAYS, *deck_params),
         ).fetchone()
         jlpt_rows = conn.execute(
-            "SELECT jlpt_level, COUNT(*) AS count FROM cards GROUP BY jlpt_level"
+            f"SELECT jlpt_level, COUNT(*) AS count FROM cards {where_sql} GROUP BY jlpt_level",
+            deck_params,
         ).fetchall()
 
     by_jlpt = {row["jlpt_level"]: row["count"] for row in jlpt_rows}

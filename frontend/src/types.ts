@@ -2,12 +2,28 @@ export type JLPTLevel = "N5" | "N4" | "N3" | "N2" | "N1" | "Custom";
 
 export type SRSGrade = "again" | "hard" | "good" | "easy";
 
-export type TabId = "study" | "add" | "deck";
+export type TabId = "study" | "add" | "import" | "deck";
 
 export type Language = "en" | "ar";
 
+export interface Deck {
+  id: number;
+  name: string;
+  source_type: string;
+  created_at: string;
+  total_cards: number;
+  due_cards: number;
+  comprehension_percent: number;
+}
+
+export interface DeckImportResponse {
+  deck: Deck;
+  imported_count: number;
+}
+
 export interface Card {
   id: number;
+  deck_id: number;
   kanji: string;
   reading: string;
   meaning: string;
@@ -28,6 +44,7 @@ export interface CardCreatePayload {
   meaning_ar: string;
   context_sentence: string;
   jlpt_level: JLPTLevel;
+  deck_id?: number;
 }
 
 export interface ReviewPayload {

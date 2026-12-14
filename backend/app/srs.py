@@ -85,3 +85,21 @@ def calculate_next_review(
         ease_factor=new_ef,
         next_review_at=next_review,
     )
+
+
+def card_mastery_score(repetitions: int, interval_days: int) -> float:
+    """Map a card's SRS state to a 0-100 comprehension mastery percentage.
+
+    Scale:
+        - 0% for new cards or lapsed cards ("again": repetitions == 0 or interval == 0)
+        - 30% for 1-5 day intervals
+        - 70% for 6-20 day intervals
+        - 100% for 21+ day intervals
+    """
+    if repetitions == 0 or interval_days <= 0:
+        return 0.0
+    if interval_days >= 21:
+        return 100.0
+    if interval_days >= 6:
+        return 70.0
+    return 30.0

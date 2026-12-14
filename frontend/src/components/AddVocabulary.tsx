@@ -1,22 +1,27 @@
 import { useState, type FormEvent } from "react";
 import { TRANSLATIONS } from "../i18n";
-import type { CardCreatePayload, JLPTLevel, Language } from "../types";
+import type { CardCreatePayload, Deck, JLPTLevel, Language } from "../types";
 
 interface AddVocabularyProps {
   lang: Language;
+  decks: Deck[];
+  selectedDeckId: number | null;
   onCreate: (payload: CardCreatePayload) => Promise<void>;
 }
 
 const JLPT_LEVELS: readonly JLPTLevel[] = ["N5", "N4", "N3", "N2", "N1", "Custom"];
 
-export function AddVocabulary({ lang, onCreate }: AddVocabularyProps) {
+export function AddVocabulary({ lang, decks, selectedDeckId, onCreate }: AddVocabularyProps) {
   const t = TRANSLATIONS[lang].add;
+  const defaultDeckId = selectedDeckId ?? decks[0]?.id;
+
   const [kanji, setKanji] = useState("");
   const [reading, setReading] = useState("");
   const [meaning, setMeaning] = useState("");
   const [meaningAr, setMeaningAr] = useState("");
   const [contextSentence, setContextSentence] = useState("");
   const [jlptLevel, setJlptLevel] = useState<JLPTLevel>("N3");
+  const [deckId, setDeckId] = useState<number | undefined>(defaultDeckId);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null,
@@ -40,6 +45,7 @@ export function AddVocabulary({ lang, onCreate }: AddVocabularyProps) {
         meaning_ar: meaningAr.trim(),
         context_sentence: contextSentence.trim(),
         jlpt_level: jlptLevel,
+        deck_id: deckId ?? defaultDeckId,
       });
       setFeedback({ type: "success", text: t.successToast(kanji.trim()) });
       setKanji("");
@@ -99,6 +105,22 @@ export function AddVocabulary({ lang, onCreate }: AddVocabularyProps) {
       )}
 
       <form className="vocab-form" onSubmit={(e) => void handleSubmit(e)}>
+        {decks.length > 0 && (
+          <label className="field">
+            <span className="field__label">{t.deckLabel}</span>
+            <select
+              value={deckId ?? defaultDeckId ?? ""}
+              onChange={(e) => setDeckId(Number(e.target.value))}
+            >
+              {decks.map((deck) => (
+                <option key={deck.id} value={deck.id}>
+                  {deck.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
         <div className="form-row form-row--two">
           <label className="field">
             <span className="field__label">{t.kanjiLabel}</span>

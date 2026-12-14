@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "kanji_srs.db"
+DEFAULT_DECK_NAME = "General Immersion"
 MASTERED_INTERVAL_DAYS = 21
 
 SEED_CARDS: tuple[tuple[str, str, str, str, str, str], ...] = (
@@ -110,14 +111,42 @@ def get_connection() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def get_or_create_default_deck_id(conn: sqlite3.Connection, now_str: str | None = None) -> int:
+    """Return the ID of the default 'General Immersion' deck, creating it if needed."""
+    row = conn.execute(
+        "SELECT id FROM decks WHERE name = ? ORDER BY id ASC LIMIT 1",
+        (DEFAULT_DECK_NAME,),
+    ).fetchone()
+    if row is not None:
+        return int(row["id"])
+
+    cursor = conn.execute(
+        "INSERT INTO decks (name, source_type, created_at) VALUES (?, 'manual', ?)",
+        (DEFAULT_DECK_NAME, now_str or utc_now_str()),
+    )
+    return int(cursor.lastrowid)
+
+
 def init_db() -> None:
-    """Create the cards table if missing, migrate columns, and seed initial cards."""
+    """Create tables if missing, migrate columns, and seed initial deck & cards."""
     now_str = utc_now_str()
     with get_connection() as conn:
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS decks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'manual',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS cards (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                deck_id INTEGER REFERENCES decks(id),
                 kanji TEXT NOT NULL,
                 reading TEXT NOT NULL,
                 meaning TEXT NOT NULL DEFAULT '',
@@ -139,19 +168,37 @@ def init_db() -> None:
         }
         if "meaning_ar" not in columns:
             conn.execute("ALTER TABLE cards ADD COLUMN meaning_ar TEXT NOT NULL DEFAULT ''")
+        if "deck_id" not in columns:
+            conn.execute("ALTER TABLE cards ADD COLUMN deck_id INTEGER REFERENCES decks(id)")
+
+        default_deck_id = get_or_create_default_deck_id(conn, now_str)
+        conn.execute(
+            "UPDATE cards SET deck_id = ? WHERE deck_id IS NULL",
+            (default_deck_id,),
+        )
 
         row = conn.execute("SELECT COUNT(*) AS count FROM cards").fetchone()
         if row is not None and row["count"] == 0:
             conn.executemany(
                 """
                 INSERT INTO cards (
-                    kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
+                    deck_id, kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
                     repetitions, interval_days, ease_factor, next_review_at, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 0, 0, 2.5, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 2.5, ?, ?)
                 """,
                 [
-                    (kanji, reading, meaning, meaning_ar, sentence, jlpt, now_str, now_str)
+                    (
+                        default_deck_id,
+                        kanji,
+                        reading,
+                        meaning,
+                        meaning_ar,
+                        sentence,
+                        jlpt,
+                        now_str,
+                        now_str,
+                    )
                     for kanji, reading, meaning, meaning_ar, sentence, jlpt in SEED_CARDS
                 ],
             )

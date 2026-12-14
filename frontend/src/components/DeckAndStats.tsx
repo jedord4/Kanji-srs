@@ -1,10 +1,15 @@
 import { useMemo, useState } from "react";
 import { getCardMeanings, TRANSLATIONS } from "../i18n";
+import { speakJapanese } from "../speech";
 import { formatIntervalLabel } from "../srsPreview";
-import type { Card, JLPTLevel, Language, Stats } from "../types";
+import type { Card, Deck, JLPTLevel, Language, Stats } from "../types";
+import { DeckProgressBar } from "./DeckProgressBar";
 
 interface DeckAndStatsProps {
   lang: Language;
+  decks: Deck[];
+  selectedDeckId: number | null;
+  onSelectDeck: (deckId: number | null) => void;
   cards: Card[];
   stats: Stats;
   onDelete: (cardId: number) => Promise<void>;
@@ -24,8 +29,17 @@ function isDueNow(nextReviewAt: string): boolean {
   return new Date(nextReviewAt).getTime() <= Date.now();
 }
 
-export function DeckAndStats({ lang, cards, stats, onDelete }: DeckAndStatsProps) {
-  const t = TRANSLATIONS[lang].deck;
+export function DeckAndStats({
+  lang,
+  decks,
+  selectedDeckId,
+  onSelectDeck,
+  cards,
+  stats,
+  onDelete,
+}: DeckAndStatsProps) {
+  const dict = TRANSLATIONS[lang];
+  const t = dict.deck;
   const [search, setSearch] = useState("");
   const [jlptFilter, setJlptFilter] = useState<JLPTLevel | "ALL">("ALL");
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -58,6 +72,13 @@ export function DeckAndStats({ lang, cards, stats, onDelete }: DeckAndStatsProps
 
   return (
     <section className="deck-section">
+      <DeckProgressBar
+        lang={lang}
+        decks={decks}
+        selectedDeckId={selectedDeckId}
+        onSelectDeck={onSelectDeck}
+      />
+
       <div className="stats-grid">
         <div className="stat-card">
           <span className="stat-card__label">{t.totalCards}</span>
@@ -126,7 +147,18 @@ export function DeckAndStats({ lang, cards, stats, onDelete }: DeckAndStatsProps
                   return (
                     <tr key={card.id}>
                       <td className="cell-kanji" lang="ja" dir="ltr">
-                        {card.kanji}
+                        <div className="cell-kanji-row">
+                          <span>{card.kanji}</span>
+                          <button
+                            type="button"
+                            className="btn-speak btn-speak--sm"
+                            onClick={() => speakJapanese(card.kanji)}
+                            aria-label={`${dict.pronounce} ${card.kanji}`}
+                            title={dict.pronounce}
+                          >
+                            🔊
+                          </button>
+                        </div>
                       </td>
                       <td className="cell-reading" lang="ja" dir="ltr">
                         {card.reading}

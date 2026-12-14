@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.srs import calculate_next_review
+from app.parser import extract_vocabulary
+from app.srs import calculate_next_review, card_mastery_score
 
 
 @pytest.fixture()
@@ -164,3 +165,73 @@ def test_jlpt_filter_and_stats(client: TestClient) -> None:
     assert stats["due_today"] == 8
     assert stats["mastered"] == 0
     assert stats["by_jlpt"]["N3"] == 4
+
+
+def test_srt_subtitle_parsing_extracts_content_words() -> None:
+    """SRT parser strips timestamps/tags and extracts unique base words with context."""
+    sample_srt = (
+        "1\n"
+        "00:00:01,000 --> 00:00:04,000\n"
+        "<i>新しい世界を走った。</i>\n\n"
+        "2\n"
+        "00:00:05,500 --> 00:00:08,200\n"
+        "世界を変える挑戦！\n"
+    )
+    words = extract_vocabulary(sample_srt, source_type="srt")
+    kanjis = [w.kanji for w in words]
+
+    assert "新しい" in kanjis
+    assert "世界" in kanjis
+    assert "走る" in kanjis  # Conjugated 走った resolves to dictionary base form 走る
+    assert "挑戦" in kanjis
+    assert kanjis.count("世界") == 1  # Deduplicated across lines
+
+    world_card = next(w for w in words if w.kanji == "世界")
+    assert world_card.reading == "せかい"
+    assert world_card.context_sentence == "新しい世界を走った。"
+
+
+def test_deck_import_filtering_and_comprehension_progress(client: TestClient) -> None:
+    """POST /api/decks/import creates a deck, filters cards, and updates 0-100% mastery."""
+    srt_bytes = (
+        "1\n"
+        "00:00:01,000 --> 00:00:03,000\n"
+        "未来の音楽を聴く。\n"
+    ).encode("utf-8")
+
+    import_resp = client.post(
+        "/api/decks/import",
+        data={"name": "Episode 1"},
+        files={"file": ("episode1.srt", srt_bytes, "text/plain")},
+    )
+    assert import_resp.status_code == 201
+    imported = import_resp.json()
+    deck_id = imported["deck"]["id"]
+    assert imported["deck"]["name"] == "Episode 1"
+    assert imported["deck"]["source_type"] == "srt"
+    assert imported["imported_count"] == imported["deck"]["total_cards"]
+    assert imported["imported_count"] >= 3
+    assert imported["deck"]["comprehension_percent"] == 0.0
+
+    # Deck filtering on /api/cards and /api/cards/due
+    deck_cards = client.get("/api/cards", params={"deck_id": deck_id}).json()
+    deck_due = client.get("/api/cards/due", params={"deck_id": deck_id}).json()
+    assert len(deck_cards) == imported["imported_count"]
+    assert len(deck_due) == imported["imported_count"]
+
+    # Verify card_mastery_score scale directly
+    assert card_mastery_score(0, 0) == 0.0
+    assert card_mastery_score(1, 1) == 30.0
+    assert card_mastery_score(2, 6) == 70.0
+    assert card_mastery_score(4, 21) == 100.0
+
+    # Review first card with "good" (1 day -> 30% mastery) and check deck comprehension_percent
+    first_id = deck_due[0]["id"]
+    client.post(f"/api/cards/{first_id}/review", json={"grade": "good"})
+
+    decks = client.get("/api/decks").json()
+    ep1 = next(d for d in decks if d["id"] == deck_id)
+    expected_pct = round(30.0 / ep1["total_cards"], 1)
+    assert ep1["comprehension_percent"] == expected_pct
+    assert ep1["due_cards"] == ep1["total_cards"] - 1
+

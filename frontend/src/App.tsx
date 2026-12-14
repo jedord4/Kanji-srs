@@ -1,10 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
-import { createCard, deleteCard, fetchCards, fetchDueCards, fetchStats, reviewCard } from "./api";
+import {
+  createCard,
+  deleteCard,
+  fetchCards,
+  fetchDecks,
+  fetchDueCards,
+  fetchStats,
+  importDeck,
+  reviewCard,
+} from "./api";
 import { AddVocabulary } from "./components/AddVocabulary";
 import { DeckAndStats } from "./components/DeckAndStats";
+import { ImportDeck } from "./components/ImportDeck";
 import { StudySession } from "./components/StudySession";
 import { TRANSLATIONS } from "./i18n";
-import type { Card, CardCreatePayload, Language, SRSGrade, Stats, TabId } from "./types";
+import type {
+  Card,
+  CardCreatePayload,
+  Deck,
+  DeckImportResponse,
+  Language,
+  SRSGrade,
+  Stats,
+  TabId,
+} from "./types";
 
 const INITIAL_STATS: Stats = {
   total_cards: 0,
@@ -23,6 +42,8 @@ function getInitialLanguage(): Language {
 export function App() {
   const [lang, setLang] = useState<Language>(getInitialLanguage);
   const [activeTab, setActiveTab] = useState<TabId>("study");
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [selectedDeckId, setSelectedDeckId] = useState<number | null>(null);
   const [dueCards, setDueCards] = useState<Card[]>([]);
   const [allCards, setAllCards] = useState<Card[]>([]);
   const [stats, setStats] = useState<Stats>(INITIAL_STATS);
@@ -39,14 +60,16 @@ export function App() {
     document.documentElement.lang = lang;
   }, [lang]);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (deckFilter: number | null = selectedDeckId) => {
     setError(null);
     try {
-      const [due, cards, deckStats] = await Promise.all([
-        fetchDueCards(),
-        fetchCards(),
-        fetchStats(),
+      const [deckList, due, cards, deckStats] = await Promise.all([
+        fetchDecks(),
+        fetchDueCards(deckFilter),
+        fetchCards("ALL", deckFilter),
+        fetchStats(deckFilter),
       ]);
+      setDecks(deckList);
       setDueCards(due);
       setAllCards(cards);
       setStats(deckStats);
@@ -56,11 +79,16 @@ export function App() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [selectedDeckId]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadAll(selectedDeckId);
+  }, [loadAll, selectedDeckId]);
+
+  function handleSelectDeck(deckId: number | null) {
+    setIsRevealed(false);
+    setSelectedDeckId(deckId);
+  }
 
   async function handleGrade(cardId: number, grade: SRSGrade) {
     setIsSubmitting(true);
@@ -68,7 +96,7 @@ export function App() {
     try {
       await reviewCard(cardId, grade);
       setIsRevealed(false);
-      await loadAll();
+      await loadAll(selectedDeckId);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to submit review.";
       setError(message);
@@ -79,14 +107,24 @@ export function App() {
 
   async function handleCreate(payload: CardCreatePayload) {
     await createCard(payload);
-    await loadAll();
+    await loadAll(selectedDeckId);
+  }
+
+  async function handleImport(params: {
+    name: string;
+    text?: string;
+    file?: File | null;
+  }): Promise<DeckImportResponse> {
+    const res = await importDeck(params);
+    await loadAll(selectedDeckId);
+    return res;
   }
 
   async function handleDelete(cardId: number) {
     setError(null);
     try {
       await deleteCard(cardId);
-      await loadAll();
+      await loadAll(selectedDeckId);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to delete card.";
       setError(message);
@@ -98,6 +136,12 @@ export function App() {
     if (tab === "study") {
       setIsRevealed(false);
     }
+  }
+
+  function handleStudyImportedDeck(deckId: number) {
+    setSelectedDeckId(deckId);
+    setIsRevealed(false);
+    setActiveTab("study");
   }
 
   return (
@@ -133,6 +177,13 @@ export function App() {
               </button>
               <button
                 type="button"
+                className={`tab-btn ${activeTab === "import" ? "tab-btn--active" : ""}`}
+                onClick={() => handleTabChange("import")}
+              >
+                {t.tabs.importDeck}
+              </button>
+              <button
+                type="button"
                 className={`tab-btn ${activeTab === "deck" ? "tab-btn--active" : ""}`}
                 onClick={() => handleTabChange("deck")}
               >
@@ -164,7 +215,11 @@ export function App() {
         {error && (
           <div className="alert alert--error" role="alert">
             <span>{error}</span>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void loadAll()}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void loadAll(selectedDeckId)}
+            >
               {t.retry}
             </button>
           </div>
@@ -177,6 +232,9 @@ export function App() {
             {activeTab === "study" && (
               <StudySession
                 lang={lang}
+                decks={decks}
+                selectedDeckId={selectedDeckId}
+                onSelectDeck={handleSelectDeck}
                 dueCards={dueCards}
                 isRevealed={isRevealed}
                 isSubmitting={isSubmitting}
@@ -186,11 +244,29 @@ export function App() {
               />
             )}
 
-            {activeTab === "add" && <AddVocabulary lang={lang} onCreate={handleCreate} />}
+            {activeTab === "add" && (
+              <AddVocabulary
+                lang={lang}
+                decks={decks}
+                selectedDeckId={selectedDeckId}
+                onCreate={handleCreate}
+              />
+            )}
+
+            {activeTab === "import" && (
+              <ImportDeck
+                lang={lang}
+                onImport={handleImport}
+                onStudyDeck={handleStudyImportedDeck}
+              />
+            )}
 
             {activeTab === "deck" && (
               <DeckAndStats
                 lang={lang}
+                decks={decks}
+                selectedDeckId={selectedDeckId}
+                onSelectDeck={handleSelectDeck}
                 cards={allCards}
                 stats={stats}
                 onDelete={handleDelete}
