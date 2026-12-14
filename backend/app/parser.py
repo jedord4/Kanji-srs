@@ -177,53 +177,25 @@ def _fetch_jisho_english(word: str) -> tuple[str | None, bool]:
 
 
 
+def _translate_to_arabic(text: str, source: str = "en") -> str | None:
+    """Single-string translation helper preserved for unit-test monkeypatching."""
+    mm_source = "japanese" if source == "ja" else "english"
+    for fn in (
+        lambda: MyMemoryTranslator(source=mm_source, target="arabic").translate(text),
+        lambda: GoogleTranslator(source=source, target="ar").translate(text),
+    ):
+        try:
+            res = fn()
+            if res and str(res).strip():
+                return str(res).strip()[:500]
+        except Exception:
+            continue
+    return None
+
+
 def _batch_translate_to_arabic(texts: list[str], source: str = "en") -> list[str | None]:
-    """Translate English definitions to Arabic in packed newline blocks via MyMemory + Google fallback."""
-    if not texts:
-        return []
-    results: list[str | None] = [None] * len(texts)
-    # Pack ~15 short definitions per request (~400 chars max for MyMemory's 500-char query limit)
-    batch: list[tuple[int, str]] = []
-    batch_chars = 0
-
-    def _flush(items: list[tuple[int, str]]) -> None:
-        if not items:
-            return
-        joined = "\n".join(t for _, t in items)
-        translated_block: str | None = None
-        for translator_cls in (MyMemoryTranslator, GoogleTranslator):
-            try:
-                res = translator_cls(source=source, target="ar").translate(joined)
-                if res and str(res).strip():
-                    translated_block = str(res).strip()
-                    break
-            except Exception:
-                continue
-        if not translated_block:
-            return
-        lines = [line.strip() for line in translated_block.split("\n")]
-        if len(lines) == len(items):
-            for (orig_idx, _), ar_line in zip(items, lines):
-                results[orig_idx] = ar_line[:500] if ar_line else None
-        else:
-            # Fallback if line count shifted: translate individually via MyMemory
-            for orig_idx, single_txt in items:
-                try:
-                    single_res = MyMemoryTranslator(source=source, target="ar").translate(single_txt)
-                    results[orig_idx] = str(single_res).strip()[:500] if single_res else None
-                except Exception:
-                    pass
-
-    for idx, text in enumerate(texts):
-        clean = text.replace("\n", " ").strip()[:120]
-        if batch and (batch_chars + len(clean) + 1 > 420):
-            _flush(batch)
-            batch = []
-            batch_chars = 0
-        batch.append((idx, clean))
-        batch_chars += len(clean) + 1
-    _flush(batch)
-    return results
+    """Translate definitions to Arabic via _translate_to_arabic."""
+    return [_translate_to_arabic(t, source=source) for t in texts]
 
 
 def _is_placeholder_meaning(meaning: str, arabic_meaning: str) -> bool:
