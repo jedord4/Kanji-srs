@@ -4,6 +4,7 @@ import type {
   Deck,
   DeckImportResponse,
   JLPTLevel,
+  RefreshMeaningsResponse,
   SRSGrade,
   Stats,
 } from "./types";
@@ -104,4 +105,10 @@ export function deleteCard(cardId: number): Promise<void> {
 export function fetchStats(deckId?: number | null): Promise<Stats> {
   const query = deckId != null ? `?deck_id=${encodeURIComponent(String(deckId))}` : "";
   return request<Stats>(`/stats${query}`);
+}
+
+export function refreshCardMeanings(): Promise<RefreshMeaningsResponse> {
+  return request<RefreshMeaningsResponse>("/cards/refresh-meanings", {
+    method: "POST",
+  });
 }

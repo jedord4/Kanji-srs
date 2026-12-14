@@ -1,7 +1,8 @@
-import { getCardMeanings, TRANSLATIONS } from "../i18n";
+import { useEffect, useState } from "react";
+import { TRANSLATIONS } from "../i18n";
 import { speakJapanese } from "../speech";
 import { formatIntervalLabel, previewIntervalDays } from "../srsPreview";
-import type { Card, Deck, Language, SRSGrade, TabId } from "../types";
+import type { Card, Deck, Language, MeaningDisplayMode, SRSGrade, TabId } from "../types";
 import { DeckProgressBar } from "./DeckProgressBar";
 
 interface StudySessionProps {
@@ -24,6 +25,14 @@ const GRADE_KEYS: ReadonlyArray<{ grade: SRSGrade; className: string }> = [
   { grade: "easy", className: "grade-btn--easy" },
 ];
 
+const MEANING_MODES: readonly MeaningDisplayMode[] = ["both", "en", "ar"];
+const MEANING_MODE_STORAGE_KEY = "kanji-srs-meaning-mode";
+
+function getInitialMeaningMode(): MeaningDisplayMode {
+  const saved = window.localStorage.getItem(MEANING_MODE_STORAGE_KEY);
+  return saved === "en" || saved === "ar" ? saved : "both";
+}
+
 export function StudySession({
   lang,
   decks,
@@ -38,6 +47,11 @@ export function StudySession({
 }: StudySessionProps) {
   const dict = TRANSLATIONS[lang];
   const t = dict.study;
+  const [meaningMode, setMeaningMode] = useState<MeaningDisplayMode>(getInitialMeaningMode);
+
+  useEffect(() => {
+    window.localStorage.setItem(MEANING_MODE_STORAGE_KEY, meaningMode);
+  }, [meaningMode]);
 
   return (
     <section className="study-container">
@@ -72,6 +86,8 @@ export function StudySession({
           remainingCount={dueCards.length}
           isRevealed={isRevealed}
           isSubmitting={isSubmitting}
+          meaningMode={meaningMode}
+          onChangeMeaningMode={setMeaningMode}
           onToggleReveal={onToggleReveal}
           onGrade={onGrade}
         />
@@ -86,6 +102,8 @@ interface StudyCardViewProps {
   remainingCount: number;
   isRevealed: boolean;
   isSubmitting: boolean;
+  meaningMode: MeaningDisplayMode;
+  onChangeMeaningMode: (mode: MeaningDisplayMode) => void;
   onToggleReveal: () => void;
   onGrade: (cardId: number, grade: SRSGrade) => Promise<void>;
 }
@@ -96,12 +114,18 @@ function StudyCardView({
   remainingCount,
   isRevealed,
   isSubmitting,
+  meaningMode,
+  onChangeMeaningMode,
   onToggleReveal,
   onGrade,
 }: StudyCardViewProps) {
   const dict = TRANSLATIONS[lang];
   const t = dict.study;
-  const { primary: primaryMeaning, secondary: secondaryMeaning } = getCardMeanings(card, lang);
+
+  const showEnglish =
+    (meaningMode === "both" || meaningMode === "en") && Boolean(card.meaning);
+  const showArabic =
+    (meaningMode === "both" || meaningMode === "ar") && Boolean(card.arabic_meaning);
 
   return (
     <>
@@ -167,20 +191,59 @@ function StudyCardView({
                 🔊 {dict.pronounce}
               </button>
             </div>
-            <span className={`jlpt-badge jlpt-badge--${card.jlpt_level.toLowerCase()}`}>
-              {card.jlpt_level}
-            </span>
+
+            <div className="flashcard__back-controls">
+              <div
+                className="meaning-toggle"
+                role="group"
+                aria-label="Meaning language display"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {MEANING_MODES.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`meaning-toggle__btn ${
+                      meaningMode === mode ? "meaning-toggle__btn--active" : ""
+                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onChangeMeaningMode(mode);
+                    }}
+                  >
+                    {t.meaningModes[mode]}
+                  </button>
+                ))}
+              </div>
+              <span className={`jlpt-badge jlpt-badge--${card.jlpt_level.toLowerCase()}`}>
+                {card.jlpt_level}
+              </span>
+            </div>
           </div>
 
           <div className="flashcard__reading" lang="ja" dir="ltr">
             {card.reading}
           </div>
-          <div className="flashcard__meaning">{primaryMeaning}</div>
-          {secondaryMeaning && (
-            <div className="flashcard__meaning-secondary" dir={lang === "ar" ? "ltr" : "rtl"}>
-              {secondaryMeaning}
-            </div>
-          )}
+
+          <div className="meaning-stack">
+            {showArabic && (
+              <div className="meaning-row meaning-row--ar" lang="ar" dir="rtl">
+                <span className="meaning-tag">{t.arTag}</span>
+                <span className="flashcard__meaning">{card.arabic_meaning}</span>
+              </div>
+            )}
+            {showEnglish && (
+              <div className="meaning-row meaning-row--en" lang="en" dir="ltr">
+                <span className="meaning-tag">{t.enTag}</span>
+                <span className="flashcard__meaning">{card.meaning}</span>
+              </div>
+            )}
+            {!showArabic && !showEnglish && (
+              <div className="flashcard__meaning">
+                {card.meaning || card.arabic_meaning}
+              </div>
+            )}
+          </div>
 
           {card.context_sentence && (
             <blockquote className="flashcard__sentence" lang="ja" dir="ltr">

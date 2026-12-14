@@ -42,7 +42,7 @@ export function AddVocabulary({ lang, decks, selectedDeckId, onCreate }: AddVoca
         kanji: kanji.trim(),
         reading: reading.trim(),
         meaning: meaning.trim(),
-        meaning_ar: meaningAr.trim(),
+        arabic_meaning: meaningAr.trim(),
         context_sentence: contextSentence.trim(),
         jlpt_level: jlptLevel,
         deck_id: deckId ?? defaultDeckId,

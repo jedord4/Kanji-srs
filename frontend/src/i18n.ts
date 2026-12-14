@@ -1,4 +1,4 @@
-import type { Card, Language, SRSGrade } from "./types";
+import type { Card, Language, MeaningDisplayMode, SRSGrade } from "./types";
 
 export interface TranslationDict {
   brandSubtitle: string;
@@ -28,6 +28,9 @@ export interface TranslationDict {
     emptySubtitle: string;
     addVocabBtn: string;
     browseDeckBtn: string;
+    meaningModes: Record<MeaningDisplayMode, string>;
+    enTag: string;
+    arTag: string;
     grades: Record<SRSGrade, { label: string; hint: string }>;
   };
   add: {
@@ -74,6 +77,9 @@ export interface TranslationDict {
     searchPlaceholder: string;
     allFilter: string;
     emptyFilter: string;
+    refreshMeaningsBtn: string;
+    refreshingMeanings: string;
+    refreshedToast: (count: number) => string;
     headers: {
       kanji: string;
       reading: string;
@@ -118,6 +124,13 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       emptySubtitle: "Every due card in this deck has been reviewed and scheduled using SM-2.",
       addVocabBtn: "Add New Vocabulary",
       browseDeckBtn: "Browse Full Deck",
+      meaningModes: {
+        both: "EN + AR",
+        en: "English Only",
+        ar: "Arabic Only",
+      },
+      enTag: "EN",
+      arTag: "عربي",
       grades: {
         again: { label: "Again", hint: "Forgot" },
         hard: { label: "Hard", hint: "Struggled" },
@@ -170,6 +183,12 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       searchPlaceholder: "Search kanji, reading, meaning, or sentence...",
       allFilter: "ALL",
       emptyFilter: "No vocabulary cards match your current filter.",
+      refreshMeaningsBtn: "تحديث المعاني / Refresh Meanings",
+      refreshingMeanings: "Refreshing...",
+      refreshedToast: (count) =>
+        count > 0
+          ? `Updated definitions for ${count} card${count === 1 ? "" : "s"}.`
+          : "All card definitions are already up to date.",
       headers: {
         kanji: "Kanji",
         reading: "Reading",
@@ -212,6 +231,13 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       emptySubtitle: "تمت مراجعة جميع البطاقات المستحقة في هذه المجموعة وجدولتها بخوارزمية SM-2.",
       addVocabBtn: "إضافة مفردات جديدة",
       browseDeckBtn: "تصفح جميع البطاقات",
+      meaningModes: {
+        both: "EN + AR",
+        en: "إنجليزي فقط",
+        ar: "عربي فقط",
+      },
+      enTag: "EN",
+      arTag: "عربي",
       grades: {
         again: { label: "مجدداً", hint: "نسيتها" },
         hard: { label: "صعب", hint: "بصعوبة" },
@@ -264,6 +290,12 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
       searchPlaceholder: "ابحث بالكانجي أو القراءة أو المعنى العربي أو الإنجليزي...",
       allFilter: "الكل",
       emptyFilter: "لا توجد بطاقات تطابق البحث أو الفلتر الحالي.",
+      refreshMeaningsBtn: "تحديث المعاني / Refresh Meanings",
+      refreshingMeanings: "جارٍ تحديث المعاني...",
+      refreshedToast: (count) =>
+        count > 0
+          ? `تم تحديث معاني ${count} بطاقة بنجاح.`
+          : "جميع معاني البطاقات محدّثة بالفعل.",
       headers: {
         kanji: "الكانجي",
         reading: "القراءة",
@@ -281,15 +313,15 @@ export const TRANSLATIONS: Record<Language, TranslationDict> = {
 };
 
 export function getCardMeanings(
-  card: Pick<Card, "meaning" | "meaning_ar">,
+  card: Pick<Card, "meaning" | "arabic_meaning">,
   lang: Language,
 ): { primary: string; secondary: string | null } {
   if (lang === "ar") {
-    const primary = card.meaning_ar || card.meaning;
-    const secondary = card.meaning_ar && card.meaning ? card.meaning : null;
+    const primary = card.arabic_meaning || card.meaning;
+    const secondary = card.arabic_meaning && card.meaning ? card.meaning : null;
     return { primary, secondary };
   }
-  const primary = card.meaning || card.meaning_ar;
-  const secondary = card.meaning && card.meaning_ar ? card.meaning_ar : null;
+  const primary = card.meaning || card.arabic_meaning;
+  const secondary = card.meaning && card.arabic_meaning ? card.arabic_meaning : null;
   return { primary, secondary };
 }

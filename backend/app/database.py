@@ -144,13 +144,33 @@ def init_db() -> None:
 
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS dictionary_cache (
+                word TEXT PRIMARY KEY,
+                meaning TEXT NOT NULL,
+                arabic_meaning TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        # Remove stale placeholder entries from earlier imports
+        conn.execute(
+            """
+            DELETE FROM dictionary_cache
+            WHERE meaning LIKE '%from import%'
+               OR arabic_meaning LIKE '%مستخرج من النص%'
+            """
+        )
+
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS cards (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 deck_id INTEGER REFERENCES decks(id),
                 kanji TEXT NOT NULL,
                 reading TEXT NOT NULL,
                 meaning TEXT NOT NULL DEFAULT '',
-                meaning_ar TEXT NOT NULL DEFAULT '',
+                arabic_meaning TEXT NOT NULL DEFAULT '',
                 context_sentence TEXT NOT NULL DEFAULT '',
                 jlpt_level TEXT NOT NULL DEFAULT 'N3',
                 repetitions INTEGER NOT NULL DEFAULT 0,
@@ -166,8 +186,12 @@ def init_db() -> None:
             row["name"]
             for row in conn.execute("PRAGMA table_info(cards)").fetchall()
         }
-        if "meaning_ar" not in columns:
-            conn.execute("ALTER TABLE cards ADD COLUMN meaning_ar TEXT NOT NULL DEFAULT ''")
+        if "arabic_meaning" not in columns:
+            conn.execute("ALTER TABLE cards ADD COLUMN arabic_meaning TEXT NOT NULL DEFAULT ''")
+        if "meaning_ar" in columns:
+            conn.execute(
+                "UPDATE cards SET arabic_meaning = meaning_ar WHERE arabic_meaning = '' AND meaning_ar != ''"
+            )
         if "deck_id" not in columns:
             conn.execute("ALTER TABLE cards ADD COLUMN deck_id INTEGER REFERENCES decks(id)")
 
@@ -182,7 +206,7 @@ def init_db() -> None:
             conn.executemany(
                 """
                 INSERT INTO cards (
-                    deck_id, kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
+                    deck_id, kanji, reading, meaning, arabic_meaning, context_sentence, jlpt_level,
                     repetitions, interval_days, ease_factor, next_review_at, created_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 2.5, ?, ?)
@@ -193,18 +217,18 @@ def init_db() -> None:
                         kanji,
                         reading,
                         meaning,
-                        meaning_ar,
+                        arabic_meaning,
                         sentence,
                         jlpt,
                         now_str,
                         now_str,
                     )
-                    for kanji, reading, meaning, meaning_ar, sentence, jlpt in SEED_CARDS
+                    for kanji, reading, meaning, arabic_meaning, sentence, jlpt in SEED_CARDS
                 ],
             )
         else:
             # Backfill Arabic meanings for pre-existing seeded cards if blank
             conn.executemany(
-                "UPDATE cards SET meaning_ar = ? WHERE kanji = ? AND meaning_ar = ''",
-                [(meaning_ar, kanji) for kanji, _, _, meaning_ar, _, _ in SEED_CARDS],
+                "UPDATE cards SET arabic_meaning = ? WHERE kanji = ? AND arabic_meaning = ''",
+                [(arabic_meaning, kanji) for kanji, _, _, arabic_meaning, _, _ in SEED_CARDS],
             )

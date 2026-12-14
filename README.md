@@ -1,161 +1,53 @@
-# kanji-srs
+﻿# Kanji-srs — Full-Stack Japanese Spaced Repetition & Subtitle Immersion Platform
 
-A clean, production-structured **Japanese Kanji & Vocabulary Spaced Repetition (SRS)** platform powered by a **FastAPI** + **SQLite** SM-2 backend, a **React + TypeScript (Vite)** frontend, **Nginx** reverse proxy, **Docker Compose**, and **GitHub Actions CI**.
+A full-stack Japanese Kanji and vocabulary learning application powered by the **SM-2 Spaced Repetition** algorithm, automated subtitle (`.srt`, `.ass`) and lyrics (`.txt`) vocabulary extraction, an embedded offline **JMdict** English dictionary with bilingual Arabic translation caching, and **0–100% deck comprehension** tracking.
 
----
+## Key Features
 
-## Architecture
+- **SM-2 Spaced Repetition Engine (`backend/app/srs.py`):** Schedules card reviews dynamically across four recall grades (`Again`, `Hard`, `Good`, `Easy`) and tracks ease factor, interval growth, and mastery status.
+- **Subtitle & Lyrics Deck Generator (`backend/app/parser.py`):** Parses `.srt`, `.ass`, and `.txt` files using pure-Python **Janome** morphological analysis to extract unique content words (nouns, verbs, adjectives) in their dictionary base form alongside the original anime or lyric context line.
+- **Offline JMdict + Bilingual Dictionary Caching:** Resolves English definitions offline via embedded **JMdict** (`jamdict-data`) with Jisho fallback, translates definitions into Arabic, and caches lookups in SQLite (`dictionary_cache`) for instant subsequent imports.
+- **0–100% Deck Comprehension Scale:** Calculates real-time understanding progress per episode or song deck based on individual card SRS maturity.
+- **Browser-Native Japanese Pronunciation:** Uses the Web Speech API (`ja-JP`) for zero-dependency audio playback on every flashcard and vocabulary row.
+- **Bilingual UI (English / Arabic):** Full RTL/LTR support with toggleable meaning display on card reveal.
 
-```
-+-------------------+        HTTP :80        +-----------------------------------+
-|                   | ---------------------> |  Frontend Container (Nginx)       |
-|   User Browser    |                        |  - Serves Vite React static dist  |
-|                   | <--------------------- |  - Proxies /api/ & /health        |
-+-------------------+                        +-----------------+-----------------+
-                                                               |
-                                                      Docker Network (:8000)
-                                                               |
-                                                               v
-                                             +-----------------------------------+
-                                             |  Backend Container (FastAPI)      |
-                                             |  - SM-2 Scheduler (app/srs.py)    |
-                                             |  - Pydantic v2 (app/schemas.py)   |
-                                             |  - SQLite Layer (app/database.py) |
-                                             +-----------------+-----------------+
-                                                               |
-                                                      Named Docker Volume
-                                                       (kanji_srs_data)
-                                                               |
-                                                               v
-                                             +-----------------------------------+
-                                             |  /app/data/kanji_srs.db (SQLite)  |
-                                             +-----------------------------------+
-```
+## System Architecture
 
----
+    React + TypeScript (Vite + Nginx)  --->  Python FastAPI (Pydantic + Uvicorn)
+                                                       |
+                                      +----------------+----------------+
+                                      v                                 v
+                              SQLite Database                 Embedded JMdict &
+                            (Decks, Cards, SRS)               Janome Tokenizer
 
-## Features
+## Tech Stack
 
-- **SM-2 Spaced Repetition Scheduler (`backend/app/srs.py`)**: Pure-function implementation supporting 4 grades (`again`, `hard`, `good`, `easy`), updating `repetitions`, `interval_days`, `ease_factor` (minimum `1.3`), and UTC `next_review_at`.
-- **Automatic First-Boot Seeding (`backend/app/database.py`)**: Initializes `cards` table and seeds 8 Japanese engineering & daily vocabulary cards (`変革`, `挑戦`, `開発`, `検証`, `継続`, `改善`, `設計`, `習慣`) when empty.
-- **Interactive Study Session**: Flip cards to reveal reading, meaning, JLPT tier, and context sentence, with live interval previews on all 4 grade buttons.
-- **Immersion Capture & Deck Analytics**: Add custom vocabulary (`N5`–`N1` or `Custom`), view deck-wide stats (`Total Cards`, `Due Now`, `Mastered`), and filter/search/delete cards.
+| Layer | Technologies |
+| :--- | :--- |
+| **Backend** | Python 3.13, FastAPI, Pydantic v2, SQLite3, Janome, Jamdict |
+| **Frontend** | React 18, TypeScript, Vite, Web Speech API, Nginx |
+| **Testing & CI** | Pytest, FastAPI TestClient, GitHub Actions |
+| **DevOps & Cloud** | Docker, Docker Compose, AWS EC2 (Ubuntu Linux) |
 
----
+## REST API Endpoints
 
-## API Endpoints
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Service health check |
+| `GET` | `/api/decks` | List decks with card counts and 0–100% comprehension score |
+| `POST` | `/api/decks/import` | Upload `.srt`/`.ass`/`.txt` or paste text to generate a new deck |
+| `GET` | `/api/cards` | List vocabulary cards (filterable by `deck_id` and `jlpt`) |
+| `GET` | `/api/cards/due` | Fetch cards currently due for review |
+| `POST` | `/api/cards` | Add a new vocabulary card manually |
+| `POST` | `/api/cards/{id}/review` | Submit an SM-2 review grade (`again`, `hard`, `good`, `easy`) |
+| `POST` | `/api/cards/refresh-meanings` | Backfill English/Arabic definitions for imported cards |
+| `DELETE` | `/api/cards/{id}` | Delete a card |
+| `GET` | `/api/stats` | Overall deck statistics and JLPT distribution |
 
-| Method | Endpoint | Description | Status |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Health check (`{"status": "ok"}`) | `200` |
-| `GET` | `/api/cards` | List all cards (optional `?jlpt=N3` filter) | `200` |
-| `GET` | `/api/cards/due` | List cards due at or before current UTC time | `200` |
-| `POST` | `/api/cards` | Create a new vocabulary card | `201` |
-| `POST` | `/api/cards/{card_id}/review` | Submit SRS grade (`again` / `hard` / `good` / `easy`) | `200` |
-| `DELETE` | `/api/cards/{card_id}` | Delete a vocabulary card | `204` |
-| `GET` | `/api/stats` | Total cards, due count, mastered count, and JLPT breakdown | `200` |
+## Quickstart
 
----
+Run with Docker Compose:
 
-## Quickstart (Docker Compose)
+    docker compose up -d --build
 
-1. Clone the repository and launch the stack:
-
-```bash
-git clone <your-repo-url> kanji-srs
-cd kanji-srs
-docker compose up --build -d
-```
-
-2. Open **http://localhost** in your browser.
-   - Health check: `curl http://localhost/health` -> `{"status":"ok"}`
-   - SQLite database is persisted in the `kanji_srs_data` Docker named volume.
-
-3. Stop the stack (data remains persisted in volume):
-
-```bash
-docker compose down
-```
-
----
-
-## Local Development (Without Docker)
-
-### Backend
-
-```bash
-cd backend
-python -m venv .venv
-# Linux/macOS: source .venv/bin/activate
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-Run backend tests:
-
-```bash
-cd backend
-pytest -v
-```
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open **http://localhost:5173** (Vite proxies `/api` and `/health` to `http://localhost:8000`).
-
----
-
-## Deploying to AWS EC2 (Ubuntu 24.04 / 22.04)
-
-1. **Launch EC2 Instance & Security Group**
-   - Provision an Ubuntu LTS instance (e.g., `t3.micro` or `t3.small`).
-   - Configure inbound Security Group rules:
-     - `SSH (22)` from your IP
-     - `HTTP (80)` from `0.0.0.0/0` (and `HTTPS (443)` if adding TLS later)
-
-2. **SSH into the Server & Install Docker + Compose Plugin**
-
-```bash
-ssh -i /path/to/key.pem ubuntu@<EC2_PUBLIC_IP>
-
-sudo apt-get update && sudo apt-get upgrade -y
-sudo apt-get install -y ca-certificates curl git
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-sudo chmod a+r /etc/apt/keyrings/docker.asc
-
-echo \
-  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] \
-  https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
-  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-
-sudo apt-get update
-sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo usermod -aG docker "$USER"
-newgrp docker
-```
-
-3. **Clone & Start the Application**
-
-```bash
-git clone <your-repo-url> kanji-srs
-cd kanji-srs
-docker compose up --build -d
-```
-
-4. **Verify Deployment**
-
-```bash
-docker compose ps
-curl -f http://localhost/health
-```
-
-Visit `http://<EC2_PUBLIC_IP>` in your browser to start studying.
-
-> **Optional TLS**: Put Caddy or Certbot + Nginx in front of port `80` once a domain name points to the EC2 Elastic IP.
+Then open `http://localhost:8080` in your browser.

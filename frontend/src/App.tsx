@@ -7,6 +7,7 @@ import {
   fetchDueCards,
   fetchStats,
   importDeck,
+  refreshCardMeanings,
   reviewCard,
 } from "./api";
 import { AddVocabulary } from "./components/AddVocabulary";
@@ -129,6 +130,13 @@ export function App() {
       const message = err instanceof Error ? err.message : "Failed to delete card.";
       setError(message);
     }
+  }
+
+  async function handleRefreshMeanings(): Promise<number> {
+    setError(null);
+    const res = await refreshCardMeanings();
+    await loadAll(selectedDeckId);
+    return res.updated_count;
   }
 
   function handleTabChange(tab: TabId) {
@@ -270,6 +278,7 @@ export function App() {
                 cards={allCards}
                 stats={stats}
                 onDelete={handleDelete}
+                onRefreshMeanings={handleRefreshMeanings}
               />
             )}
           </>

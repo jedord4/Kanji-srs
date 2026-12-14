@@ -6,6 +6,8 @@ export type TabId = "study" | "add" | "import" | "deck";
 
 export type Language = "en" | "ar";
 
+export type MeaningDisplayMode = "both" | "en" | "ar";
+
 export interface Deck {
   id: number;
   name: string;
@@ -27,7 +29,7 @@ export interface Card {
   kanji: string;
   reading: string;
   meaning: string;
-  meaning_ar: string;
+  arabic_meaning: string;
   context_sentence: string;
   jlpt_level: JLPTLevel;
   repetitions: number;
@@ -41,7 +43,7 @@ export interface CardCreatePayload {
   kanji: string;
   reading: string;
   meaning: string;
-  meaning_ar: string;
+  arabic_meaning: string;
   context_sentence: string;
   jlpt_level: JLPTLevel;
   deck_id?: number;
@@ -56,4 +58,8 @@ export interface Stats {
   due_today: number;
   mastered: number;
   by_jlpt: Record<string, number>;
+}
+
+export interface RefreshMeaningsResponse {
+  updated_count: number;
 }

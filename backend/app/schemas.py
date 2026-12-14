@@ -22,7 +22,7 @@ class CardBase(BaseModel):
     kanji: str = Field(..., min_length=1, max_length=100, description="Kanji or vocabulary term")
     reading: str = Field(..., min_length=1, max_length=200, description="Kana/romaji reading")
     meaning: str = Field(default="", max_length=500, description="English definition")
-    meaning_ar: str = Field(default="", max_length=500, description="Arabic definition")
+    arabic_meaning: str = Field(default="", max_length=500, description="Arabic definition")
     context_sentence: str = Field(
         default="",
         max_length=1000,
@@ -36,14 +36,14 @@ class CardBase(BaseModel):
     def validate_required_text(cls, value: str) -> str:
         return _strip_non_empty(value)
 
-    @field_validator("meaning", "meaning_ar", "context_sentence")
+    @field_validator("meaning", "arabic_meaning", "context_sentence")
     @classmethod
     def clean_optional_text_fields(cls, value: str) -> str:
         return value.strip()
 
     @model_validator(mode="after")
     def require_at_least_one_meaning(self) -> "CardBase":
-        if not self.meaning and not self.meaning_ar:
+        if not self.meaning and not self.arabic_meaning:
             raise ValueError("Provide at least an English meaning or an Arabic meaning.")
         return self
 
@@ -58,7 +58,7 @@ class CardUpdate(BaseModel):
     kanji: str | None = Field(default=None, min_length=1, max_length=100)
     reading: str | None = Field(default=None, min_length=1, max_length=200)
     meaning: str | None = Field(default=None, max_length=500)
-    meaning_ar: str | None = Field(default=None, max_length=500)
+    arabic_meaning: str | None = Field(default=None, max_length=500)
     context_sentence: str | None = Field(default=None, max_length=1000)
     jlpt_level: JLPTLevel | None = None
 
@@ -67,7 +67,7 @@ class CardUpdate(BaseModel):
     def validate_optional_text(cls, value: str | None) -> str | None:
         return _strip_non_empty(value) if value is not None else None
 
-    @field_validator("meaning", "meaning_ar", "context_sentence")
+    @field_validator("meaning", "arabic_meaning", "context_sentence")
     @classmethod
     def clean_optional_sentence(cls, value: str | None) -> str | None:
         return value.strip() if value is not None else None
@@ -119,3 +119,9 @@ class DeckImportResponse(BaseModel):
 
     deck: DeckResponse
     imported_count: int
+
+
+class RefreshMeaningsResponse(BaseModel):
+    """Response returned after refreshing placeholder card meanings."""
+
+    updated_count: int

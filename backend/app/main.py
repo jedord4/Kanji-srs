@@ -16,13 +16,21 @@ from app.database import (
     init_db,
     utc_now_str,
 )
-from app.parser import extract_vocabulary
+from app.parser import (
+    FALLBACK_ARABIC_MEANING,
+    FALLBACK_ENGLISH_MEANING,
+    batch_lookup_meanings,
+    enrich_vocabulary_meanings,
+    extract_vocabulary,
+    lookup_word_meanings,
+)
 from app.schemas import (
     CardCreate,
     CardResponse,
     DeckImportResponse,
     DeckResponse,
     JLPTLevel,
+    RefreshMeaningsResponse,
     ReviewRequest,
     StatsResponse,
 )
@@ -153,6 +161,7 @@ async def import_deck(
 
     now_str = utc_now_str()
     with get_connection() as conn:
+        enriched = enrich_vocabulary_meanings(extracted, conn=conn)
         cursor = conn.execute(
             "INSERT INTO decks (name, source_type, created_at) VALUES (?, ?, ?)",
             (deck_name, source_type, now_str),
@@ -162,7 +171,7 @@ async def import_deck(
         conn.executemany(
             """
             INSERT INTO cards (
-                deck_id, kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
+                deck_id, kanji, reading, meaning, arabic_meaning, context_sentence, jlpt_level,
                 repetitions, interval_days, ease_factor, next_review_at, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, 'Custom', 0, 0, 2.5, ?, ?)
@@ -173,19 +182,19 @@ async def import_deck(
                     word.kanji,
                     word.reading,
                     word.meaning,
-                    word.meaning_ar,
+                    word.arabic_meaning,
                     word.context_sentence,
                     now_str,
                     now_str,
                 )
-                for word in extracted
+                for word in enriched
             ],
         )
 
         deck_row = conn.execute("SELECT * FROM decks WHERE id = ?", (deck_id,)).fetchone()
         summary = _build_deck_summary(conn, deck_row, now_str)
 
-    return DeckImportResponse(deck=summary, imported_count=len(extracted))
+    return DeckImportResponse(deck=summary, imported_count=len(enriched))
 
 
 @app.get("/api/cards", response_model=list[CardResponse], tags=["Cards"])
@@ -266,7 +275,7 @@ def create_card(payload: CardCreate) -> CardResponse:
         cursor = conn.execute(
             """
             INSERT INTO cards (
-                deck_id, kanji, reading, meaning, meaning_ar, context_sentence, jlpt_level,
+                deck_id, kanji, reading, meaning, arabic_meaning, context_sentence, jlpt_level,
                 repetitions, interval_days, ease_factor, next_review_at, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 2.5, ?, ?)
@@ -276,7 +285,7 @@ def create_card(payload: CardCreate) -> CardResponse:
                 payload.kanji,
                 payload.reading,
                 payload.meaning,
-                payload.meaning_ar,
+                payload.arabic_meaning,
                 payload.context_sentence,
                 payload.jlpt_level,
                 now_str,
@@ -288,6 +297,61 @@ def create_card(payload: CardCreate) -> CardResponse:
             (cursor.lastrowid,),
         ).fetchone()
     return CardResponse(**dict(row))
+
+@app.post(
+    "/api/cards/refresh-meanings",
+    response_model=RefreshMeaningsResponse,
+    tags=["Cards"],
+)
+def refresh_card_meanings() -> RefreshMeaningsResponse:
+    """Repair existing cards with placeholder meanings using JMdict + batch Arabic translation."""
+    updated_count = 0
+
+    with get_connection() as conn:
+        conn.execute(
+            """
+            DELETE FROM dictionary_cache
+            WHERE meaning LIKE '%from import%'
+               OR arabic_meaning LIKE '%مستخرج من النص%'
+            """
+        )
+
+        rows = conn.execute(
+            """
+            SELECT id, kanji, reading, meaning, arabic_meaning
+            FROM cards
+            WHERE meaning LIKE '%from import%'
+               OR meaning = ?
+               OR meaning = ''
+               OR arabic_meaning LIKE '%مستخرج من النص%'
+               OR arabic_meaning = ?
+               OR arabic_meaning = ''
+            """,
+            (FALLBACK_ENGLISH_MEANING, FALLBACK_ARABIC_MEANING),
+        ).fetchall()
+
+        if not rows:
+            return RefreshMeaningsResponse(updated_count=0)
+
+        lookup_map = batch_lookup_meanings(
+            [(row["kanji"], row["reading"]) for row in rows],
+            conn=conn,
+        )
+
+        updates: list[tuple[str, str, int]] = []
+        for row in rows:
+            new_en, new_ar = lookup_map[row["kanji"]]
+            if new_en != row["meaning"] or new_ar != row["arabic_meaning"]:
+                updates.append((new_en, new_ar, row["id"]))
+
+        if updates:
+            conn.executemany(
+                "UPDATE cards SET meaning = ?, arabic_meaning = ? WHERE id = ?",
+                updates,
+            )
+            updated_count = len(updates)
+
+    return RefreshMeaningsResponse(updated_count=updated_count)
 
 
 @app.post("/api/cards/{card_id}/review", response_model=CardResponse, tags=["Study"])

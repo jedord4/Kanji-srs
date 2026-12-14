@@ -13,6 +13,7 @@ interface DeckAndStatsProps {
   cards: Card[];
   stats: Stats;
   onDelete: (cardId: number) => Promise<void>;
+  onRefreshMeanings: () => Promise<number>;
 }
 
 const FILTER_LEVELS: ReadonlyArray<JLPTLevel | "ALL"> = [
@@ -37,12 +38,15 @@ export function DeckAndStats({
   cards,
   stats,
   onDelete,
+  onRefreshMeanings,
 }: DeckAndStatsProps) {
   const dict = TRANSLATIONS[lang];
   const t = dict.deck;
   const [search, setSearch] = useState("");
   const [jlptFilter, setJlptFilter] = useState<JLPTLevel | "ALL">("ALL");
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
 
   const filteredCards = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -55,7 +59,7 @@ export function DeckAndStats({
         card.kanji.toLowerCase().includes(query) ||
         card.reading.toLowerCase().includes(query) ||
         card.meaning.toLowerCase().includes(query) ||
-        card.meaning_ar.toLowerCase().includes(query) ||
+        card.arabic_meaning.toLowerCase().includes(query) ||
         card.context_sentence.toLowerCase().includes(query)
       );
     });
@@ -67,6 +71,17 @@ export function DeckAndStats({
       await onDelete(cardId);
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleRefresh() {
+    setIsRefreshing(true);
+    setRefreshMessage(null);
+    try {
+      const updatedCount = await onRefreshMeanings();
+      setRefreshMessage(t.refreshedToast(updatedCount));
+    } finally {
+      setIsRefreshing(false);
     }
   }
 
@@ -94,16 +109,32 @@ export function DeckAndStats({
         </div>
       </div>
 
+      {refreshMessage && (
+        <div className="alert alert--success" role="status">
+          {refreshMessage}
+        </div>
+      )}
+
       <div className="panel">
         <div className="deck-toolbar">
-          <input
-            type="search"
-            className="search-input"
-            placeholder={t.searchPlaceholder}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label={t.searchPlaceholder}
-          />
+          <div className="deck-toolbar__top">
+            <input
+              type="search"
+              className="search-input"
+              placeholder={t.searchPlaceholder}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label={t.searchPlaceholder}
+            />
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm btn-refresh"
+              disabled={isRefreshing}
+              onClick={() => void handleRefresh()}
+            >
+              {isRefreshing ? t.refreshingMeanings : t.refreshMeaningsBtn}
+            </button>
+          </div>
 
           <div className="filter-pills" role="group" aria-label="Filter by JLPT level">
             {FILTER_LEVELS.map((level) => {
